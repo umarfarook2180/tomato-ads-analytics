@@ -1,0 +1,245 @@
+# Semantic layer for the Tomato Ads analyst.
+# One place that says what every metric means, which table it lives in and how users talk about it.
+# The planner (agent/planner.py), the SQL validator (allowed tables) and the LLM fallback prompt all read this file,
+# so a metric is defined exactly once. Definitions mirror docs/metric_definitions.md.
+
+version: 1
+data_range: {start: "2026-04-06", end: "2026-10-04"}
+reference_date: "2026-10-04"          # "today" for relative phrases such as "last month" (= last day of data)
+week_convention: "Week 1 starts Monday 6 Apr 2026; weeks run Mon-Sun (week 21 = 24-30 Aug 2026)."
+
+models:
+  mart_orders:
+    description: One row per order attempt (deduplicated). GMV counts delivered orders only.
+    date_column: order_date
+    dimensions: [city, cuisine, restaurant_name, restaurant_id, platform, app_version, payment_method, status, rollout_wave, week, month, order_date, is_advertiser]
+  mart_ads_daily:
+    description: One row per campaign x day with impressions, clicks, spend and attributed (24h last-click) orders.
+    date_column: date
+    dimensions: [city, cuisine, restaurant_name, restaurant_id, campaign_id, objective, rollout_wave, week, month, date]
+  mart_city_day:
+    description: One row per city x day with GMV, order funnel, sessions, rain, festivals and city-level ads totals.
+    date_column: date
+    dimensions: [city, rollout_wave, week, month, date]
+  mart_restaurant_day:
+    description: One row per restaurant x day (all 1,080 restaurants).
+    date_column: date
+    dimensions: [city, cuisine, restaurant_name, restaurant_id, rollout_wave, week, is_advertiser, date]
+  dim_city: {description: "City dimension: rollout wave and Boost launch date.", dimensions: [city_name, rollout_wave, boost_launch_date]}
+  dim_restaurant: {description: "Restaurant dimension: cuisine, rating, avg item price.", dimensions: [restaurant_id, restaurant_name, cuisine, rating]}
+  dim_campaign: {description: "Boost campaigns: bid, daily budget, objective, dates.", dimensions: [campaign_id, restaurant_id, objective]}
+  dim_date: {description: "Calendar with study_week and iso_week.", dimensions: [date_key, study_week, iso_week]}
+  res_incrementality_summary: {description: "Headline causal results (metric, value)."}
+  res_week21_segments: {description: "Kolkata payment attempts and failures by platform x app version x payment method (in_week21 flag)."}
+  res_week21_daily: {description: "Kolkata daily GMV, payment failure rate, rain, bug-cohort attempts."}
+  res_week21_national: {description: "Weekly all-India vs Kolkata GMV."}
+  res_event_study: {description: "Weekly event-study coefficients (parallel-trends check)."}
+  res_trends_restaurant_weekly: {description: "Weekly orders per restaurant-day, Wave-1 vs Wave-2 advertisers."}
+  res_trends_city_weekly: {description: "Weekly orders per city-day, Wave-1 vs Wave-2 cities."}
+  res_attribution_sensitivity: {description: "ROAS under alternative attribution windows."}
+  res_iroas_segments: {description: "Incremental ROAS by segment (city, cuisine, objective, rating tier, bid tier, budget, price tier, wave)."}
+  res_did_estimates: {description: "All difference-in-differences estimates with confidence intervals."}
+  res_week21_impact: {description: "Week-21 Kolkata payment outage sizing (metric, value)."}
+  res_week21_by_city: {description: "Week 21 vs week 20 GMV by city and payment-failure rates."}
+  res_week21_decomposition: {description: "GMV = traffic x conversion x AOV decomposition of the week-21 change."}
+  res_week21_city_week: {description: "City x week funnel metrics (sessions, attempts, conversion, AOV, payment success)."}
+  res_budget_optimizer: {description: "Recommended budget moves by city / bid tier / objective."}
+  res_forecast_daily: {description: "Daily GMV actuals and 28-day forecast with 80% and 95% intervals."}
+  res_forecast_summary: {description: "Forecast totals and backtest accuracy (metric, value)."}
+  res_anomaly_alerts: {description: "Detected anomalies in GMV, orders, payment failures, conversion."}
+  res_answers: {description: "The 15 business questions with answers."}
+
+metrics:
+  gmv:
+    label: GMV
+    model: mart_orders
+    sql: "SUM(gmv_inr)"
+    unit: inr
+    synonyms: [gmv, gross merchandise value, order value, total sales, sales, revenue, total revenue, food sales]
+    description: "Value of delivered orders at items value (before discounts, excluding delivery fee)."
+  orders:
+    label: Delivered orders
+    model: mart_orders
+    sql: "COUNT(*) FILTER (WHERE is_delivered)"
+    unit: count
+    synonyms: [delivered orders, orders delivered, number of orders, total orders, orders, order count, order volume, completed orders]
+  order_attempts:
+    label: Order attempts
+    model: mart_orders
+    sql: "COUNT(*)"
+    unit: count
+    synonyms: [order attempts, attempted orders, all orders, order attempts]
+  aov:
+    label: Average order value
+    model: mart_orders
+    sql: "SUM(gmv_inr) / NULLIF(COUNT(*) FILTER (WHERE is_delivered), 0)"
+    unit: inr
+    synonyms: [average order value, aov, avg order value, basket size, average basket, order value average, average ticket]
+  cancellation_rate:
+    label: Cancellation rate
+    model: mart_orders
+    sql: "COUNT(*) FILTER (WHERE status = 'cancelled') * 1.0 / COUNT(*)"
+    unit: ratio
+    synonyms: [cancellation rate, cancelled orders share, share of cancelled orders, cancelled share, cancellations, cancelled, cancel rate]
+  payment_failure_rate:
+    label: Payment failure rate
+    model: mart_orders
+    sql: "COUNT(*) FILTER (WHERE status = 'payment_failed') * 1.0 / COUNT(*)"
+    unit: ratio
+    synonyms: [payment failure rate, payment failures, failed payments, payment failed, payment failure share, failed at payment, payment fail rate, failure rate, failure rates, failure, failures, failed, fail rate, failing]
+  customers:
+    label: Distinct customers
+    model: mart_orders
+    sql: "COUNT(DISTINCT customer_id)"
+    unit: count
+    synonyms: [customers, distinct customers, unique customers, active customers]
+  ad_spend:
+    label: Ad spend
+    model: mart_ads_daily
+    sql: "SUM(spend_inr)"
+    unit: inr
+    synonyms: [ad spend, advertising spend, total spend, spend, ads spend, boost spend, marketing spend, ad cost, ad revenue, advertising revenue, boost revenue, spent, spending, invested, investment in boost, amount spent]
+    description: "Sum of click cost charged to restaurants (also Tomato's Boost revenue)."
+  impressions:
+    label: Impressions
+    model: mart_ads_daily
+    sql: "SUM(impressions)"
+    unit: count
+    synonyms: [impressions, ad impressions, impressions served, served impressions, views]
+  viewable_impressions:
+    label: Viewable impressions
+    model: mart_ads_daily
+    sql: "SUM(viewable_impressions)"
+    unit: count
+    synonyms: [viewable impressions]
+  clicks:
+    label: Clicks
+    model: mart_ads_daily
+    sql: "SUM(clicks)"
+    unit: count
+    synonyms: [clicks, ad clicks, boost clicks, total clicks]
+  ctr:
+    label: CTR
+    model: mart_ads_daily
+    sql: "SUM(clicks) * 1.0 / NULLIF(SUM(impressions), 0)"
+    unit: ratio
+    synonyms: [ctr, click through rate, click-through rate, clickthrough rate, click rate]
+    description: "Clicks / served impressions."
+  viewable_ctr:
+    label: CTR on viewable impressions
+    model: mart_ads_daily
+    sql: "SUM(clicks) * 1.0 / NULLIF(SUM(viewable_impressions), 0)"
+    unit: ratio
+    synonyms: [viewable ctr, ctr on viewable impressions, viewable click through rate]
+  conversion_rate:
+    label: Conversion rate
+    model: mart_ads_daily
+    sql: "SUM(attributed_orders) * 1.0 / NULLIF(SUM(clicks), 0)"
+    unit: ratio
+    synonyms: [conversion rate, conversion, cvr, click to order rate, clicks that convert, converts clicks, converts clicks to orders, click conversion, click to order conversion, convert, converts, converting, converted, convert clicks, convert clicks into orders, converts best]
+    description: "Attributed delivered orders / clicks (24h last-click)."
+  click_to_order_share:
+    label: Share of clicks that led to an order
+    model: mart_ads_daily
+    sql: "SUM(converted_clicks) * 1.0 / NULLIF(SUM(clicks), 0)"
+    unit: ratio
+    synonyms: [share of clicks that led to an order, clicks led to an order, clicks that led to an order, share of boost clicks that led to an order, clicks resulting in orders, clicks resulting in an order]
+  attributed_orders:
+    label: Attributed orders
+    model: mart_ads_daily
+    sql: "SUM(attributed_orders)"
+    unit: count
+    synonyms: [attributed orders, ad orders, orders from ads, ad-driven orders, orders driven by ads, boost orders, ad attributed orders]
+  attributed_revenue:
+    label: Attributed revenue
+    model: mart_ads_daily
+    sql: "SUM(attributed_revenue_inr)"
+    unit: inr
+    synonyms: [attributed revenue, ad revenue attributed, revenue from ads, ad-driven revenue, attributed gmv, ad driven gmv]
+  roas:
+    label: ROAS (attributed, as sales reports it)
+    model: mart_ads_daily
+    sql: "SUM(attributed_revenue_inr) / NULLIF(SUM(spend_inr), 0)"
+    unit: x
+    synonyms: [roas, return on ad spend, naive roas, attributed roas, return on advertising spend, sales roas]
+    description: "Attributed revenue / ad spend. This is the 'naive' ROAS; see incremental_roas for the causal number."
+  cpc:
+    label: Average cost per click
+    model: mart_ads_daily
+    sql: "SUM(spend_inr) / NULLIF(SUM(clicks), 0)"
+    unit: inr
+    synonyms: [cpc, cost per click, average cpc, avg cpc, average cost per click]
+  cost_per_order:
+    label: Cost per attributed order
+    model: mart_ads_daily
+    sql: "SUM(spend_inr) / NULLIF(SUM(attributed_orders), 0)"
+    unit: inr
+    synonyms: [cost per order, cost per attributed order, cpa, cost per acquisition, cost per conversion]
+  budget_utilization:
+    label: Budget utilisation
+    model: mart_ads_daily
+    sql: "SUM(spend_inr) / NULLIF(SUM(daily_budget_inr) FILTER (WHERE impressions > 0), 0)"
+    unit: ratio
+    synonyms: [budget utilization, budget utilisation, budget used, budget usage, budget consumption, budget spent]
+  advertisers:
+    label: Advertisers (restaurants that ran Boost)
+    model: mart_ads_daily
+    sql: "COUNT(DISTINCT restaurant_id)"
+    unit: count
+    synonyms: [advertisers, restaurants that ran boost, restaurants ran boost, restaurants running boost, restaurants using boost, boost restaurants, restaurants advertising, restaurants with campaigns, active advertisers, restaurants on boost]
+  campaigns:
+    label: Campaigns
+    model: mart_ads_daily
+    sql: "COUNT(DISTINCT campaign_id)"
+    unit: count
+    synonyms: [campaigns, number of campaigns, boost campaigns, active campaigns]
+  sessions:
+    label: App sessions
+    model: mart_city_day
+    sql: "SUM(sessions)"
+    unit: count
+    synonyms: [sessions, app sessions, traffic, app traffic]
+  rain_mm:
+    label: Rainfall (mm)
+    model: mart_city_day
+    sql: "SUM(rain_mm)"
+    unit: count
+    synonyms: [rain, rainfall, rain mm, precipitation]
+  session_conversion:
+    label: Orders per session
+    model: mart_city_day
+    sql: "SUM(delivered_orders) * 1.0 / NULLIF(SUM(sessions), 0)"
+    unit: ratio
+    synonyms: [orders per session, session conversion, session to order conversion, app conversion]
+
+# Words that mean the question concerns data we do not have. The agent says so instead of guessing.
+unavailable_terms: [profit, margin, nps, csat, satisfaction, churn, retention, delivery time, eta, refund, inventory, salary, employee, competitor, market share, lifetime value, ltv, cac, wait time, weather forecast]
+
+# Dimensions users can group or filter by. 'column' is resolved per model by the planner.
+dimensions:
+  city: {synonyms: [city, cities, town], values_from: "SELECT city_name FROM dim_city"}
+  cuisine: {synonyms: [cuisine, cuisines, food type, category], values_from: "SELECT DISTINCT cuisine FROM dim_restaurant"}
+  restaurant: {synonyms: [restaurant, restaurants, advertiser, advertisers, outlet], column: restaurant_name}
+  campaign: {synonyms: [campaign, campaigns], column: campaign_id}
+  objective: {synonyms: [objective, objectives, campaign objective], column: objective}
+  platform: {synonyms: [platform, platforms, os, device], column: platform}
+  app_version: {synonyms: [app version, app versions, version, versions, release], column: app_version}
+  payment_method: {synonyms: [payment method, payment methods, payment type, payment mode], column: payment_method}
+  status: {synonyms: [status, order status], column: status}
+  week: {synonyms: [week, weekly, weeks, per week, each week], column: week}
+  month: {synonyms: [month, monthly, months, per month, each month], column: month}
+  day: {synonyms: [day, daily, days, per day, each day, date], column: date}
+  rollout_wave: {synonyms: [wave, rollout wave, launch wave, rollout], column: rollout_wave}
+
+city_aliases: {bangalore: Bengaluru, bengaluru: Bengaluru, bombay: Mumbai, mumbai: Mumbai, calcutta: Kolkata, kolkata: Kolkata, "new delhi": Delhi, delhi: Delhi, ahmedabad: Ahmedabad, chennai: Chennai, hyderabad: Hyderabad, jaipur: Jaipur, pune: Pune}
+cuisines: [Biryani, Chinese, Desserts, Healthy, North Indian, Pizza, South Indian, Street Food]
+platforms: [android, ios, web]
+payment_methods: [UPI, card, wallet, COD]
+statuses: [delivered, cancelled, payment_failed]
+
+business_rules:
+  - "GMV = items value of delivered orders (cancelled and payment-failed attempts excluded; discounts and delivery fees not deducted)."
+  - "Ad spend = sum of click cost. CTR = clicks / served impressions."
+  - "Attributed order = delivered order placed by the same customer at the same restaurant within 24 hours after a Boost click (last click)."
+  - "ROAS (naive) = attributed revenue / ad spend. Incremental ROAS = causal incremental revenue (difference-in-differences) / ad spend."
+  - "Weeks: week 1 starts Monday 6 Apr 2026; week 21 = 24-30 Aug 2026."

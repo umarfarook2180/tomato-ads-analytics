@@ -1,0 +1,172 @@
+version: 2
+# dbt-style schema file. pipeline/data_tests.py reads this and runs every test against the built warehouse.
+# Test types: unique, not_null, relationships(to, field), accepted_values(values), accepted_range(min, max),
+#             expression (SQL predicate that must be TRUE for every row), unique_combination (table level).
+# severity: error (default, fails the build) | warn (reported, documented data-quality finding)
+
+models:
+  - name: dim_city
+    description: One row per city (9). Carries the Boost rollout wave and launch date.
+    columns:
+      - name: city_id
+        description: Surrogate key.
+        tests: [unique, not_null]
+      - name: city_name
+        description: Canonical city name (aliases such as Bangalore/Bombay/Calcutta/New Delhi are mapped).
+        tests: [unique, not_null]
+      - name: boost_launch_date
+        description: Date Boost became available in the city (README).
+        tests: [not_null]
+
+  - name: dim_date
+    description: One row per calendar day, 6 Apr - 4 Oct 2026. study_week 1 starts Monday 6 Apr.
+    columns:
+      - name: date_key
+        tests: [unique, not_null]
+      - name: study_week
+        tests:
+          - not_null
+          - accepted_range: {min: 1, max: 26}
+
+  - name: dim_restaurant
+    description: One row per restaurant (1,080).
+    columns:
+      - name: restaurant_id
+        tests: [unique, not_null]
+      - name: city_id
+        tests:
+          - not_null
+          - relationships: {to: dim_city, field: city_id}
+      - name: rating
+        tests:
+          - accepted_range: {min: 1, max: 5}
+      - name: avg_item_price
+        tests:
+          - accepted_range: {min: 1}
+
+  - name: dim_campaign
+    description: One row per Boost campaign (411). Each restaurant has exactly one campaign.
+    columns:
+      - name: campaign_id
+        tests: [unique, not_null]
+      - name: restaurant_id
+        tests:
+          - unique
+          - not_null
+          - relationships: {to: dim_restaurant, field: restaurant_id}
+      - name: objective
+        tests:
+          - accepted_values: {values: [orders, visibility]}
+      - name: cpc_bid_inr
+        tests:
+          - accepted_range: {min: 0.01}
+    tests:
+      - expression: "end_date >= start_date"
+
+  - name: fact_orders
+    description: One row per (deduplicated) order attempt.
+    columns:
+      - name: order_id
+        tests: [unique, not_null]
+      - name: restaurant_id
+        tests:
+          - not_null
+          - relationships: {to: dim_restaurant, field: restaurant_id}
+      - name: city_id
+        tests:
+          - not_null
+          - relationships: {to: dim_city, field: city_id}
+      - name: order_date
+        tests:
+          - relationships: {to: dim_date, field: date_key}
+      - name: status
+        tests:
+          - accepted_values: {values: [delivered, cancelled, payment_failed]}
+      - name: items_value_inr
+        tests:
+          - accepted_range: {min: 1}
+      - name: customer_id
+        description: ~400 raw rows had a NULL customer_id; they cannot be attributed to a click.
+        tests:
+          - not_null:
+              severity: warn
+    tests:
+      - expression: "gmv_inr >= 0"
+      - expression: "discount_inr <= items_value_inr"
+      - expression: "(gmv_inr > 0) = is_delivered"
+      - expression: "not is_attributed or attribution_lag_min between 0 and {{ATTRIBUTION_HOURS}} * 60"
+
+  - name: fact_clicks
+    description: One row per Boost click.
+    columns:
+      - name: click_id
+        tests: [unique, not_null]
+      - name: campaign_id
+        tests:
+          - not_null
+          - relationships: {to: dim_campaign, field: campaign_id}
+      - name: restaurant_id
+        tests:
+          - relationships: {to: dim_restaurant, field: restaurant_id}
+      - name: cost_inr
+        tests:
+          - accepted_range: {min: 0.01}
+      - name: is_before_campaign_start
+        description: Clicks logged 1-3 days before the campaign start_date (368 rows). Kept (restaurants were charged).
+        tests:
+          - expression_col: {predicate: "not is_before_campaign_start", severity: warn}
+    tests:
+      - expression: "click_date between date '2026-04-06' and date '2026-10-04'"
+      - expression: "cost_inr <= (select cpc_bid_inr from dim_campaign c where c.campaign_id = fact_clicks.campaign_id)"
+
+  - name: fact_impressions
+    description: One row per campaign x day.
+    tests:
+      - unique_combination: [campaign_id, impression_date]
+      - expression: "viewable_impressions <= impressions"
+      - expression: "impressions >= 0"
+    columns:
+      - name: campaign_id
+        tests:
+          - relationships: {to: dim_campaign, field: campaign_id}
+
+  - name: fact_sessions
+    description: City x day x platform x app_version sessions.
+    tests:
+      - unique_combination: [city_id, session_date, platform, app_version]
+      - expression: "sessions > 0"
+    columns:
+      - name: city_id
+        tests:
+          - relationships: {to: dim_city, field: city_id}
+
+  - name: fact_city_calendar
+    description: City x day rain and festival flags.
+    tests:
+      - unique_combination: [city_id, calendar_date]
+      - expression: "rain_mm >= 0"
+
+  - name: mart_orders
+    description: Order-grain denormalised mart.
+    columns:
+      - name: order_id
+        tests: [unique, not_null]
+
+  - name: mart_ads_daily
+    description: Campaign x day mart (impressions, clicks, spend, attributed orders).
+    tests:
+      - unique_combination: [campaign_id, date]
+      - expression: "clicks <= impressions or impressions = 0"
+      - expression: "spend_inr >= 0"
+      - expression: "attributed_orders <= clicks * 3"
+
+  - name: mart_city_day
+    description: City x day mart. 9 cities x 182 days.
+    tests:
+      - unique_combination: [city, date]
+      - expression: "delivered_orders + cancelled_orders + payment_failed_orders = orders_attempted"
+
+  - name: mart_restaurant_day
+    description: Restaurant x day panel (1,080 x 182).
+    tests:
+      - unique_combination: [restaurant_id, date]

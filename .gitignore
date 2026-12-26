@@ -1,0 +1,22 @@
+# raw data (130 MB, not committed - download link in README)
+data/raw/
+
+# built warehouse (rebuilt from the committed parquet exports on first start)
+data/processed/*.duckdb
+data/processed/*.duckdb.wal
+
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# scratch / local
+scratch/
+.env
+.streamlit/secrets.toml
+*.log
+.DS_Store
+reports/_appendix.pdf
