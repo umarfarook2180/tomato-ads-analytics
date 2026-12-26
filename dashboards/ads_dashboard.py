@@ -70,7 +70,7 @@ def render() -> None:
                      sum(daily_budget_inr) filter (where impressions > 0) budget_days
               from mart_ads_daily where {wa}""").iloc[0]
     gmv = q(f"select coalesce(sum(gmv_inr), 0) gmv, count(*) filter (where is_delivered) orders from mart_orders where {wo}").iloc[0]
-    if (k.clk or 0) == 0:
+    if pd.isna(k.clk) or k.clk == 0:
         callout("No Boost activity matches these filters. Widen the date range or clear a filter.", "warn")
         st.metric("GMV in selection", inr(gmv.gmv))
         return
