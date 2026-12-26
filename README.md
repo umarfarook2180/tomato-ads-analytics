@@ -4,7 +4,7 @@ India AI Open · Round 2 · Data Analyst (Gen AI) · Scale. Six months, nine cit
 
 | | |
 |---|---|
-| **Live app** (dashboards + AI analyst + API) | `<your-deployed-url>` · `POST <url>/api/ask` |
+| **Live app** (dashboards + AI analyst + API) | https://tomato-ads-analytics.onrender.com · `POST https://tomato-ads-analytics.onrender.com/api/ask` |
 | **Executive readout (2 pages)** | [`reports/executive_readout.pdf`](reports/executive_readout.pdf) |
 | **Full report** (readout + 1-page CFO memo + 15 answers) | [`reports/full_report.pdf`](reports/full_report.pdf) |
 | **CFO memo** | [`reports/cfo_memo.pdf`](reports/cfo_memo.pdf) |
