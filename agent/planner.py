@@ -125,13 +125,23 @@ class Planner:
         p.dims = self.find_dims(q)
         # words like "campaigns"/"restaurants" name the breakdown, not a count metric, when another metric is present
         if len(p.metrics) > 1:
-            drop = {"campaigns": "campaign", "advertisers": "restaurant", "customers": "customer"}
+            drop = {"campaigns": "campaign", "advertisers": "restaurant", "customers": "customer", "restaurants": "restaurant"}
             p.metrics = [k for k in p.metrics if not (k in drop and drop[k] in p.dims)] or p.metrics
         p.times = nlu.parse_times(q)
+        # "from week 10 to week 11" with a change word means two periods to compare, not a range to sum
+        split = []
+        for t in p.times:
+            if t.kind == "week" and len(t.weeks) > 1 and re.search(r"\b(?:change|changed|grow\w*|compar\w*|vs|versus|differ\w*|increase\w*|decrease\w*)\b", ql):
+                last, first = t.weeks[-1], t.weeks[0]       # "from week 10 to week 11": current period first, base period second
+                split += [nlu.TimeSpec("week", f"week {last}", weeks=(last,)), nlu.TimeSpec("week", f"week {first}", weeks=(first,))]
+            else:
+                split.append(t)
+        p.times = split
         p.direction = nlu.ranking_direction(q)
         p.limit = nlu.top_n(q)
         p.how_much = bool(re.search(r"\bhow (?:much|many)\b|\bwhat (?:amount|number)\b", ql))
-        p.which = bool(re.search(r"\b(?:which|what)\s+(?:\w+\s+){0,2}?(?:city|cuisine|restaurant|campaign|week|month|day|platform|payment method|app version|objective|wave)\b", ql))
+        p.which = bool(re.search(r"\b(?:which|what)\s+(?:\w+\s+){0,2}?(?:city|cuisine|restaurant|campaign|week|month|day|platform|payment method|app version|objective|wave)\b|"
+                                 r"\b(?:lowest|highest|best|worst|most|least|top)\s+(?:\w+\s+){0,1}?(?:city|cuisine|restaurant|campaign|week|month|day|platform|payment method)\b", ql))
         p.want_change = bool(re.search(r"\b(?:fall|fell|drop|dropped|decline|declined|decrease|decreased|dip|dipped)\b|by how much", ql))
         p.compare = bool(re.search(r"\b(?:compare[sd]?|comparison|compared? (?:with|to)|vs\.?|versus|change[sd]?|changing|growth|grew|growing|increase[ds]?|differ\w*)\b", ql))
         p.share = bool(re.search(r"\b(?:share|percentage|percent|proportion|fraction)\b|%\s+of\b", ql))

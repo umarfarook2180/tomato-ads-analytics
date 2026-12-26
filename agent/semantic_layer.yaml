@@ -62,7 +62,13 @@ metrics:
     model: mart_orders
     sql: "COUNT(*) FILTER (WHERE is_delivered)"
     unit: count
-    synonyms: [delivered orders, orders delivered, number of orders, total orders, orders, order count, order volume, completed orders]
+    synonyms: [delivered orders, orders delivered, number of orders, total orders, orders, order count, order volume, completed orders, most used, most popular, usage]
+  restaurants:
+    label: Restaurants (listed)
+    model: mart_restaurant_day
+    sql: "COUNT(DISTINCT restaurant_id)"
+    unit: count
+    synonyms: [how many restaurants, number of restaurants, restaurant count, total restaurants, listed restaurants, restaurants are there, restaurants do we have]
   order_attempts:
     label: Order attempts
     model: mart_orders
@@ -168,7 +174,7 @@ metrics:
     model: mart_ads_daily
     sql: "SUM(spend_inr) / NULLIF(SUM(clicks), 0)"
     unit: inr
-    synonyms: [cpc, cost per click, average cpc, avg cpc, average cost per click]
+    synonyms: [cpc, cost per click, average cpc, avg cpc, average cost per click, spend per click, spent per click, price per click, ad cost per click, cost-per-click]
   cost_per_order:
     label: Cost per attributed order
     model: mart_ads_daily

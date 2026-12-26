@@ -86,6 +86,26 @@ def incrementality(q: str, ql: str) -> Answer | None:
             val = top.segment if re.search(r"\bwhich\b", ql) else float(getattr(top, col))
             return Answer("answered", text, val, sql, df, chart={"type": "bar", "x": "segment", "y": col, "title": f"Incremental ROAS by {word}"}, kind="recipe:incr_segment")
     s = _kv("res_incrementality_summary")
+    # a named city / cuisine / objective: "what is the incremental ROAS for pizza / in Delhi"
+    from agent import nlu
+    sem_ = semantic()
+    cities = nlu.find_cities(q, sem_["city_aliases"])
+    cuisines = nlu.find_values(q, sem_["cuisines"])
+    objective = ["visibility"] if re.search(r"\bvisibility\b", ql) else []
+    if (cities or cuisines or objective) and not re.search(r"\b(which|rank|highest|lowest|best|worst|top)\b", ql):
+        conds = []
+        for dim, vals in (("city", cities), ("cuisine", cuisines), ("objective", objective)):
+            if vals:
+                conds.append(f"(dimension = '{dim}' AND segment IN ({', '.join(repr(v) for v in vals)}))")
+        sql = ("SELECT dimension, segment, incremental_roas, incremental_roas_low, incremental_roas_high, naive_roas, incr_orders, attributed_orders, incremental_share "
+               "FROM res_iroas_segments WHERE " + " OR ".join(conds))
+        df = run_query(sql).df
+        if len(df):
+            parts = "; ".join(f"{r.segment}: incremental ROAS {r.incremental_roas:.2f}x (95% CI {r.incremental_roas_low:.2f}-{r.incremental_roas_high:.2f}) vs naive {r.naive_roas:.2f}x, "
+                              f"{r.incremental_share:.0%} of attributed orders incremental" for r in df.itertuples())
+            text = (f"{parts}. Segment estimates come from the same difference-in-differences model and are noisier than the portfolio figure "
+                    f"({s['incremental_roas_window']:.2f}x overall); treat differences between segments as indicative.")
+            return Answer("answered", text, float(df.iloc[0].incremental_roas), sql, df, kind="recipe:incr_entity")
     sql = ("SELECT metric, value FROM res_incrementality_summary WHERE metric IN ('naive_roas_full_period', 'incremental_roas_window', "
            "'incremental_roas_window_low', 'incremental_roas_window_high', 'incremental_orders_window', 'incremental_orders_window_low', "
            "'incremental_orders_window_high', 'incremental_share_of_attributed_orders', 'incremental_revenue_window_inr', 'p_value_primary', "
@@ -186,15 +206,22 @@ def forecast(q: str, ql: str) -> Answer | None:
 def anomalies(q: str, ql: str) -> Answer | None:
     if not re.search(r"anomal|unusual|outlier|alert|abnormal|unexpected|strange|weird", ql):
         return None
+    from agent import nlu
+    cities = nlu.find_cities(q, semantic()["city_aliases"])
+    where = f"WHERE city IN ({', '.join(repr(c) for c in cities)}) " if cities else ""
+    scope = f" in {', '.join(cities)}" if cities else ""
     sql = ("SELECT date, city, metric_label, value, expected, pct_vs_expected, robust_z, festival FROM res_anomaly_alerts "
-           "ORDER BY ABS(robust_z) DESC LIMIT 10")
+           f"{where}ORDER BY ABS(robust_z) DESC LIMIT 10")
     df = run_query(sql).df
-    cnt = int(run_query("SELECT COUNT(*) AS n FROM res_anomaly_alerts").df.iloc[0, 0])
+    cnt = int(run_query(f"SELECT COUNT(*) AS n FROM res_anomaly_alerts {where}").df.iloc[0, 0])
+    if df.empty:
+        return Answer("answered", f"No anomalies flagged{scope} (robust z >= 4 vs the same weekday over the previous 6 weeks).", 0.0, sql, df, kind="recipe:anomaly")
     top = df.iloc[0]
     kol = df[df.city == "Kolkata"].shape[0]
-    text = (f"{cnt} anomalies flagged (robust z >= 4 vs the same weekday over the previous 6 weeks). The most severe: {top.city} {top.metric_label} on {pd.Timestamp(top.date).date()} "
-            f"({top.pct_vs_expected:+.0f}% vs expected). {kol} of the top 10 are the Kolkata payment-failure incident (24-29 Aug); most others are festival spikes "
-            "(Rath Yatra, Independence Day, Raksha Bandhan, Ganesh Chaturthi), which are tagged so they are not mistaken for incidents.")
+    text = (f"{cnt} anomalies flagged{scope} (robust z >= 4 vs the same weekday over the previous 6 weeks). The most severe: {top.city} {top.metric_label} on {pd.Timestamp(top.date).date()} "
+            f"({top.pct_vs_expected:+.0f}% vs expected). " + (f"{kol} of the top 10 are the Kolkata payment-failure incident (24-29 Aug); most others are festival spikes "
+            "(Rath Yatra, Independence Day, Raksha Bandhan, Ganesh Chaturthi), which are tagged so they are not mistaken for incidents." if not cities else
+            "Festival days are tagged in the table so they are not mistaken for incidents."))
     return Answer("answered", text, float(cnt), sql, df, kind="recipe:anomaly")
 
 

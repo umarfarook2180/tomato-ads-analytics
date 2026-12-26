@@ -183,7 +183,7 @@ def render(plan: Plan, meta: dict, df: pd.DataFrame, question: str) -> tuple[str
         if len(metrics) > 1:
             extra = " " + ", ".join(f"{mets[k]['label']} = {fmt_by_unit(top[k], mets[k]['unit'])}" for k in metrics[1:]) + "."
         text = f"{lab(top)} has the {direction_word} {m0['label']}{scope}: {fmt_by_unit(top[primary], m0['unit'])}.{extra}{tail}"
-        value = float(top[primary]) if plan.how_much or not label else lab(top) if "restaurant_name" in df.columns else str(top[label])
+        value = float(top[primary]) if plan.how_much or not label else lab(top) if "restaurant_name" in df.columns else (int(top[label]) if label == "week" else str(top[label]))
         return text, value, {"type": "bar", "x": label, "y": primary, "title": f"{m0['label']} by {dims[0]}"}
 
     body = "; ".join(f"{lab(r)} {fmt_by_unit(r[primary], m0['unit'])}" for _, r in df.head(10).iterrows())
